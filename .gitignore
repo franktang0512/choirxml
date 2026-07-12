@@ -1,0 +1,10 @@
+node_modules/
+dist/
+
+# Local source dataset and evaluation outputs are large and are not needed to build the web app.
+closed-satb/
+phoebe-metrics-eval-*/
+
+*.log
+.DS_Store
+Thumbs.db

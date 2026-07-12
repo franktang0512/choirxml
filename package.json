@@ -1,0 +1,24 @@
+{
+  "name": "bach-chorale-player",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview"
+  },
+  "dependencies": {
+    "@audio-samples/piano-velocity4": "^1.0.5",
+    "@vitejs/plugin-react": "latest",
+    "opensheetmusicdisplay": "latest",
+    "react": "latest",
+    "react-dom": "latest",
+    "tone": "^15.1.22",
+    "typescript": "latest",
+    "vite": "latest"
+  },
+  "devDependencies": {
+    "vite-plugin-singlefile": "^2.3.3"
+  }
+}
