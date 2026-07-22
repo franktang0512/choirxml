@@ -4,6 +4,7 @@ dist/
 # Local source dataset and evaluation outputs are large and are not needed to build the web app.
 closed-satb/
 phoebe-metrics-eval-*/
+recovery-no-measure-0/
 
 *.log
 .DS_Store

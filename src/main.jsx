@@ -8,6 +8,26 @@ const PIANO_SAMPLE_URLS = import.meta.glob('./assets/piano/*.ogg', {
   eager: true, query: '?url', import: 'default',
 });
 
+const SONG_XML_MODULES = import.meta.glob('./assets/songs/*.musicxml', {
+  eager: true, query: '?raw', import: 'default',
+});
+
+const bwvSortKey = (id) => {
+  const match = id.match(/^bwv(\d+)(?:[.-](\d+))?/i);
+  if (!match) return [Number.MAX_SAFE_INTEGER, 0];
+  return [Number(match[1]), Number(match[2] || 0)];
+};
+
+const SONG_CATALOG = Object.entries(SONG_XML_MODULES).map(([path, xml]) => {
+  const id = path.match(/([^/]+)\.musicxml$/)[1];
+  const title = id.replace(/^bwv/i, 'BWV ');
+  return { id, title, xml };
+}).sort((a, b) => {
+  const [an, am] = bwvSortKey(a.id);
+  const [bn, bm] = bwvSortKey(b.id);
+  return an - bn || am - bm;
+});
+
 const VOICES = [
   { id: 'S', name: 'Soprano', zh: '女高音', color: '#cf4e67' },
   { id: 'A', name: 'Alto', zh: '女低音', color: '#b57525' },
@@ -15,7 +35,6 @@ const VOICES = [
   { id: 'B', name: 'Bass', zh: '男低音', color: '#506bb2' },
 ];
 
-const voiceId = (staff, voice) => ({ '1:1': 'S', '1:2': 'A', '2:1': 'T', '2:2': 'B' }[`${staff}:${voice}`]);
 const PIANO_SAMPLES = (() => {
   const samples = [{ note: 'A0', midi: 21 }];
   for (let octave = 1; octave <= 7; octave += 1) {
@@ -31,6 +50,15 @@ const VOICE_AUDIO = {
   S: { gain: 0.94, pan: 0.28 }, A: { gain: 0.78, pan: 0.09 },
   T: { gain: 0.82, pan: -0.09 }, B: { gain: 0.9, pan: -0.28 },
 };
+const midiToFreq = (midi) => 440 * 2 ** ((midi - 69) / 12);
+
+// 「ah」母音的共振峰頻率／相對增益／Q，模擬人聲共鳴（近似女聲，各聲部共用）。
+const VOICE_FORMANTS = [
+  { freq: 700, gain: 1, q: 9 },
+  { freq: 1150, gain: 0.6, q: 11 },
+  { freq: 2900, gain: 0.22, q: 13 },
+];
+
 const midiOf = (note) => {
   const pitch = note.querySelector('pitch');
   if (!pitch) return null;
@@ -39,6 +67,60 @@ const midiOf = (note) => {
   const octave = Number(pitch.querySelector('octave')?.textContent);
   return (octave + 1) * 12 + semitone + alter;
 };
+
+const median = values => {
+  if (!values.length) return null;
+  const sorted = [...values].sort((a, b) => a - b);
+  const middle = Math.floor(sorted.length / 2);
+  return sorted.length % 2 ? sorted[middle] : (sorted[middle - 1] + sorted[middle]) / 2;
+};
+
+/**
+ * Audiveris numbers independent rhythmic streams, not semantic SATB parts.
+ * Build one stable mapping for the whole score: keep the usual anchor voices,
+ * then merge extra OCR voices into the closest upper/lower anchor by range.
+ */
+function buildVoiceMap(document) {
+  const tracks = new Map();
+  document.querySelectorAll('part:first-of-type > measure > note').forEach((note) => {
+    const staff = note.querySelector(':scope > staff')?.textContent?.trim() || '1';
+    const voice = note.querySelector(':scope > voice')?.textContent?.trim() || '1';
+    const key = `${staff}:${voice}`;
+    if (!tracks.has(key)) tracks.set(key, []);
+    const midi = midiOf(note);
+    if (midi !== null) tracks.get(key).push(midi);
+  });
+
+  const audiveris = tracks.has('2:5') || tracks.has('2:6');
+  const anchors = audiveris
+    ? { '1:1': 'S', '1:2': 'A', '2:5': 'T', '2:6': 'B' }
+    : { '1:1': 'S', '1:2': 'A', '2:1': 'T', '2:2': 'B' };
+  const result = new Map(Object.entries(anchors).filter(([key]) => tracks.has(key)));
+  const anchorMedian = Object.fromEntries(Object.entries(anchors).map(([key, channel]) => [
+    channel, median(tracks.get(key) || []),
+  ]));
+
+  tracks.forEach((pitches, key) => {
+    if (result.has(key)) return;
+    const [staff, rawVoice] = key.split(':');
+    const candidates = staff === '1' ? ['S', 'A'] : staff === '2' ? ['T', 'B'] : [];
+    if (!candidates.length) return;
+    const center = median(pitches);
+    const withAnchors = candidates.filter(channel => anchorMedian[channel] !== null);
+    if (center !== null && withAnchors.length) {
+      result.set(key, withAnchors.reduce((best, channel) => (
+        Math.abs(center - anchorMedian[channel]) < Math.abs(center - anchorMedian[best]) ? channel : best
+      )));
+      return;
+    }
+    const voice = Number(rawVoice);
+    result.set(key, Number.isFinite(voice) && voice % 2 === 0 ? candidates[1] : candidates[0]);
+  });
+
+  return { map: result, numbering: audiveris ? 'audiveris' : 'closed-satb' };
+}
+
+const voiceId = (staff, voice, voiceMap) => voiceMap.get(`${staff}:${voice}`) || null;
 
 function normalizePartialMeasures(xmlText) {
   const xml = new DOMParser().parseFromString(xmlText, 'application/xml');
@@ -75,6 +157,7 @@ function parseScore(xmlText) {
   if (xml.querySelector('parsererror')) throw new Error('MusicXML 格式無法解析');
   const title = xml.querySelector('movement-title, work-title')?.textContent || '未命名樂譜';
   let divisions = 1;
+  const voiceMapping = buildVoiceMap(xml);
   let bpm = Number(xml.querySelector('sound[tempo]')?.getAttribute('tempo')) || 76;
   const events = [];
   const measures = [];
@@ -96,8 +179,8 @@ function parseScore(xmlText) {
         const isChord = Boolean(node.querySelector(':scope > chord'));
         const staff = node.querySelector(':scope > staff')?.textContent || '1';
         const voice = node.querySelector(':scope > voice')?.textContent || '1';
-        const channel = voiceId(staff, voice);
         const midi = midiOf(node);
+        const channel = voiceId(staff, voice, voiceMapping.map);
         if (channel && midi !== null && node.getAttribute('print-object') !== 'no') {
           events.push({
             channel, midi, q: partQuarter + cursor, durationQ: duration,
@@ -178,6 +261,8 @@ function parseScore(xmlText) {
   const fermataExtraTotal = fermatas.reduce((sum, fermata) => sum + fermata.extraQ, 0);
   return {
     xml, xmlText, title, bpm, events, onsets, fermatas, playbackOrder, scoreQuarterAtTime,
+    voiceNumbering: voiceMapping.numbering,
+    voiceMap: Object.fromEntries(voiceMapping.map),
     duration: (absoluteQuarter + fermataExtraTotal) * secondsPerQuarter,
   };
 }
@@ -203,8 +288,14 @@ function App() {
   const [currentTime, setCurrentTime] = useState(0);
   const [masterVolume, setMasterVolume] = useState(0.8);
   const [pianoStatus, setPianoStatus] = useState('idle');
+  const [timbre, setTimbre] = useState('piano');
+  const timbreRef = useRef(timbre);
+  timbreRef.current = timbre;
   const [practiceMode, setPracticeMode] = useState('solo');
   const [targetVoice, setTargetVoice] = useState('S');
+  const [catalogOpen, setCatalogOpen] = useState(true);
+  const [activeSongId, setActiveSongId] = useState(null);
+  const [customSongs, setCustomSongs] = useState([]);
   // 預設讓紅線比音訊時間慢一拍；76 BPM 時約為 789ms。
   const [cursorCalibrationMs, setCursorCalibrationMs] = useState(Math.round(60000 / 76));
   const [error, setError] = useState('');
@@ -268,10 +359,11 @@ function App() {
   const renderVisibleVoices = useCallback(async (xmlText, visibleMix, at = 0) => {
     if (!osmdRef.current) return;
     const document = new DOMParser().parseFromString(xmlText, 'application/xml');
+    const voiceMapping = buildVoiceMap(document);
     document.querySelectorAll('part > measure > note').forEach((note) => {
       const staff = note.querySelector(':scope > staff')?.textContent || '1';
       const voice = note.querySelector(':scope > voice')?.textContent || '1';
-      const channel = voiceId(staff, voice);
+      const channel = voiceId(staff, voice, voiceMapping.map);
       if (channel && !visibleMix[channel].visible) note.setAttribute('print-object', 'no');
       if (channel && visibleMix[channel].highlighted) {
         const color = VOICES.find(item => item.id === channel)?.color;
@@ -300,9 +392,12 @@ function App() {
     const context = audioRef.current || new AudioContext();
     audioRef.current = context;
     await context.resume();
-    let pianoSamples;
-    try { pianoSamples = await loadPiano(context); }
-    catch (error) { setError(error.message || '鋼琴音源載入失敗'); return; }
+    const useVoice = timbreRef.current === 'voice';
+    let pianoSamples = null;
+    if (!useVoice) {
+      try { pianoSamples = await loadPiano(context); }
+      catch (error) { setError(error.message || '鋼琴音源載入失敗'); return; }
+    }
     if (!masterGainRef.current || masterGainRef.current.context !== context) {
       masterGainRef.current = context.createGain();
       masterGainRef.current.gain.value = masterVolume;
@@ -323,15 +418,56 @@ function App() {
       const offset = Math.max(0, from - event.time);
       const start = base + Math.max(0, event.time - from);
       const duration = Math.max(0.03, event.duration - offset);
+      const panner = context.createStereoPanner();
+      panner.pan.value = VOICE_AUDIO[event.channel].pan;
+      const level = mixRef.current[event.channel].volume * VOICE_AUDIO[event.channel].gain * 0.24;
+
+      if (useVoice) {
+        // 合成人聲：鋸齒波（提供泛音）→ 三個共振峰帶通濾波器（母音音色）→ 顫音（LFO）。
+        const release = 0.28;
+        const freq = midiToFreq(event.midi);
+        const osc = context.createOscillator();
+        osc.type = 'sawtooth';
+        osc.frequency.value = freq;
+        const vibrato = context.createOscillator();
+        vibrato.frequency.value = 5.4;
+        const vibratoGain = context.createGain();
+        vibratoGain.gain.value = freq * 0.007;
+        vibrato.connect(vibratoGain).connect(osc.frequency);
+        const formantBus = context.createGain();
+        formantBus.gain.value = 1;
+        VOICE_FORMANTS.forEach(({ freq: fFreq, gain: fGain, q }) => {
+          const bandpass = context.createBiquadFilter();
+          bandpass.type = 'bandpass';
+          bandpass.frequency.value = fFreq;
+          bandpass.Q.value = q;
+          const formantGain = context.createGain();
+          formantGain.gain.value = fGain;
+          osc.connect(bandpass).connect(formantGain).connect(formantBus);
+        });
+        const envGain = context.createGain();
+        formantBus.connect(envGain).connect(panner).connect(masterGainRef.current);
+        // 已在音符中段進入（offset > 0）時跳過起音，避免每次 seek 都重新漸強。
+        const attack = offset > 0 ? 0 : 0.045;
+        envGain.gain.setValueAtTime(0.0001, start);
+        if (attack > 0) envGain.gain.exponentialRampToValueAtTime(level, start + attack);
+        else envGain.gain.setValueAtTime(level, start);
+        envGain.gain.setValueAtTime(level, start + duration);
+        envGain.gain.exponentialRampToValueAtTime(0.0001, start + duration + release);
+        osc.start(start);
+        osc.stop(start + duration + release + 0.03);
+        vibrato.start(start);
+        vibrato.stop(start + duration + release + 0.03);
+        nodesRef.current.push(osc, vibrato);
+        return;
+      }
+
       const nearest = pianoSamples.reduce((best, sample) => Math.abs(sample.midi - event.midi) < Math.abs(best.midi - event.midi) ? sample : best);
       const source = context.createBufferSource();
       const gain = context.createGain();
-      const panner = context.createStereoPanner();
       const playbackRate = 2 ** ((event.midi - nearest.midi) / 12);
       source.buffer = nearest.buffer;
       source.playbackRate.value = playbackRate;
-      panner.pan.value = VOICE_AUDIO[event.channel].pan;
-      const level = mixRef.current[event.channel].volume * VOICE_AUDIO[event.channel].gain * 0.24;
       // 合唱練習用的鋼琴比一般短促 MIDI 多保留一點自然餘韻。
       // 音符完整時值結束後才淡出，讓相鄰音略微交疊而不再呈點狀。
       const release = 0.22;
@@ -393,6 +529,24 @@ function App() {
 
   useEffect(() => { loadXml(defaultScoreXml).catch(() => setError('範例樂譜載入失敗')); }, []); // eslint-disable-line
 
+  const selectSong = useCallback((song) => {
+    setActiveSongId(song.id);
+    loadXml(song.xml).catch(() => setError(`「${song.title}」載入失敗`));
+  }, [loadXml]);
+
+  const openFolder = async (e) => {
+    const files = Array.from(e.target.files || []).filter(f => /\.(musicxml|xml)$/i.test(f.name));
+    e.target.value = '';
+    if (!files.length) return;
+    const parsed = await Promise.all(files.map(async (f) => ({
+      id: `custom:${f.webkitRelativePath || f.name}`,
+      title: f.name.replace(/\.(musicxml|xml)$/i, ''),
+      xml: await f.text(),
+    })));
+    setCustomSongs(parsed);
+    selectSong(parsed[0]);
+  };
+
   const seek = (value) => {
     const next = Number(value);
     const resume = isPlaying;
@@ -445,11 +599,39 @@ function App() {
     <header>
       <div><span className="eyebrow">BACH CHORALE LAB</span><h1>合唱譜聲部分軌播放器</h1></div>
       <label className="file-button">開啟 MusicXML<input type="file" accept=".xml,.musicxml" onChange={async e => {
-        const file = e.target.files?.[0]; if (file) loadXml(await file.text());
+        const file = e.target.files?.[0]; if (file) { setActiveSongId(null); loadXml(await file.text()); }
       }} /></label>
     </header>
 
-    <main>
+    <main className={catalogOpen ? '' : 'catalog-collapsed'}>
+      <aside className="song-catalog">
+        {catalogOpen ? <>
+          <div className="song-catalog-head">
+            <div><span className="eyebrow">SONGS</span><h2>曲目目錄</h2></div>
+            <button className="collapse-btn" onClick={() => setCatalogOpen(false)} title="收合目錄">◂</button>
+          </div>
+          <label className="file-button folder-button">開啟資料夾
+            <input type="file" accept=".xml,.musicxml" multiple webkitdirectory="" onChange={openFolder} />
+          </label>
+          <div className="song-list">
+            {customSongs.length > 0 && <>
+              <div className="song-group-label">本機資料夾</div>
+              {customSongs.map(song => <button
+                key={song.id}
+                className={`song-item ${activeSongId === song.id ? 'active' : ''}`}
+                onClick={() => selectSong(song)}
+              >{song.title}</button>)}
+            </>}
+            <div className="song-group-label">內建曲庫（{SONG_CATALOG.length}）</div>
+            {SONG_CATALOG.map(song => <button
+              key={song.id}
+              className={`song-item ${activeSongId === song.id ? 'active' : ''}`}
+              onClick={() => selectSong(song)}
+            >{song.title}</button>)}
+          </div>
+        </> : <button className="expand-btn" onClick={() => setCatalogOpen(true)} title="展開目錄">▸<span>曲目目錄</span></button>}
+      </aside>
+
       <section className="score-card">
         <div className="score-heading"><div><span>NOW PRACTICING</span><h2>{score?.title || '正在載入…'}</h2></div><div className="tempo">♩ = {score?.bpm || '—'}</div></div>
         {error && <div className="error">{error}</div>}
@@ -458,6 +640,13 @@ function App() {
 
       <aside className="mixer-card">
         <div className="mixer-title"><div><span>VOICE MIXER</span><h2>聲部控制</h2></div><span className="active-count">{activeCount}/4 開啟</span></div>
+        <div className="timbre-panel">
+          <div><span className="eyebrow">TIMBRE</span></div>
+          <div className="mode-switch">
+            <button className={timbre === 'piano' ? 'active' : ''} onClick={() => { const wasPlaying = isPlaying; const at = currentTime; setTimbre('piano'); if (wasPlaying) { pause(); setTimeout(() => schedule(at), 0); } }}>🎹 鋼琴</button>
+            <button className={timbre === 'voice' ? 'active' : ''} onClick={() => { const wasPlaying = isPlaying; const at = currentTime; setTimbre('voice'); if (wasPlaying) { pause(); setTimeout(() => schedule(at), 0); } }}>🎤 人聲（合成）</button>
+          </div>
+        </div>
         <div className="practice-panel">
           <div className="mode-switch">
             <button className={practiceMode === 'solo' ? 'active' : ''} onClick={() => applyPracticeMode('solo')}>單獨練習</button>
@@ -502,7 +691,7 @@ function App() {
     </main>
 
     <footer className="transport">
-      <button className="play" onClick={() => isPlaying ? pause() : schedule(currentTime >= (score?.duration || 0) ? 0 : currentTime)} disabled={!score || pianoStatus === 'loading'}>{pianoStatus === 'loading' ? '…' : isPlaying ? 'Ⅱ' : '▶'}</button>
+      <button className="play" onClick={() => isPlaying ? pause() : schedule(currentTime >= (score?.duration || 0) ? 0 : currentTime)} disabled={!score || (timbre === 'piano' && pianoStatus === 'loading')}>{timbre === 'piano' && pianoStatus === 'loading' ? '…' : isPlaying ? 'Ⅱ' : '▶'}</button>
       <span className="time">{formatTime(currentTime)}</span>
       <input className="timeline" type="range" min="0" max={score?.duration || 1} step="0.01" value={currentTime} onChange={e => seek(e.target.value)} />
       <span className="time">{formatTime(score?.duration)}</span>

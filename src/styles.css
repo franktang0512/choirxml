@@ -10,8 +10,21 @@ header { display: flex; align-items: center; justify-content: space-between; mar
 h1 { margin: 3px 0 0; font: 700 28px 'Noto Serif TC', serif; letter-spacing: .04em; }
 .file-button { cursor: pointer; border: 1px solid #c9bca9; border-radius: 8px; background: #fffdf8; padding: 10px 16px; font-weight: 600; box-shadow: 0 2px 7px #5f493117; }
 .file-button input { display: none; }
-main { display: grid; grid-template-columns: minmax(0, 1fr) 310px; gap: 22px; align-items: start; }
-.score-card, .mixer-card { background: #fffdfa; border: 1px solid #d8d0c4; border-radius: 13px; box-shadow: 0 8px 28px #4b403416; }
+main { display: grid; grid-template-columns: 230px minmax(0, 1fr) 310px; gap: 22px; align-items: start; }
+main.catalog-collapsed { grid-template-columns: 44px minmax(0, 1fr) 310px; }
+.score-card, .mixer-card, .song-catalog { background: #fffdfa; border: 1px solid #d8d0c4; border-radius: 13px; box-shadow: 0 8px 28px #4b403416; }
+.song-catalog { position: sticky; top: 26px; max-height: calc(100vh - 52px); overflow: hidden; display: flex; flex-direction: column; }
+.song-catalog-head { display: flex; align-items: center; justify-content: space-between; padding: 16px 16px 12px; border-bottom: 1px solid #e5dfd5; }
+.collapse-btn { cursor: pointer; border: 1px solid #d7cdbc; background: #fffdfa; border-radius: 6px; width: 26px; height: 26px; color: #776e64; flex-shrink: 0; }
+.collapse-btn:hover { border-color: #bd654f; color: #9d4d3b; }
+.folder-button { display: block; margin: 12px 14px 0; text-align: center; font-size: 12px; padding: 8px 10px; }
+.song-list { overflow-y: auto; padding: 8px 10px 14px; display: flex; flex-direction: column; gap: 3px; }
+.song-group-label { font-size: 10px; letter-spacing: .1em; color: #9c8f7f; font-weight: 700; padding: 10px 6px 4px; text-transform: uppercase; }
+.song-item { text-align: left; cursor: pointer; border: 0; border-radius: 6px; padding: 8px 10px; background: transparent; color: #4d463d; font-size: 13px; }
+.song-item:hover { background: #f2ece1; }
+.song-item.active { background: #3b3934; color: #fff; font-weight: 700; }
+.expand-btn { width: 100%; height: 100%; min-height: 160px; cursor: pointer; border: 0; background: transparent; color: #776e64; display: flex; flex-direction: column; align-items: center; gap: 10px; padding-top: 16px; font-size: 16px; }
+.expand-btn span { writing-mode: vertical-rl; letter-spacing: .15em; font-size: 12px; font-weight: 700; }
 .score-heading { display: flex; justify-content: space-between; align-items: center; border-bottom: 1px solid #e5dfd5; padding: 16px 22px; }
 .score-heading h2, .mixer-title h2 { margin: 3px 0 0; font: 700 18px 'Noto Serif TC', serif; }
 .tempo { border: 1px solid #dfd5c6; padding: 6px 10px; border-radius: 6px; color: #675e53; }
@@ -60,4 +73,7 @@ main { display: grid; grid-template-columns: minmax(0, 1fr) 310px; gap: 22px; al
 .master-volume { display: grid; grid-template-columns: 22px 1fr 30px; align-items: center; gap: 6px; }
 .master-volume input { width: 100%; accent-color: #d5a56f; }
 .master-volume output { color: #d8d3ca; font-size: 11px; text-align: right; font-variant-numeric: tabular-nums; }
-@media (max-width: 900px) { .app-shell { padding: 18px 16px 135px; } main { grid-template-columns: 1fr; } .score-scroll { height: 60vh; } .mixer-card { order: -1; } header { align-items: flex-start; gap: 15px; } h1 { font-size: 21px; } .file-button { white-space: nowrap; } .transport { grid-template-columns: 48px 42px 1fr 42px; } .master-volume { grid-column: 2 / -1; } }
+.timbre-panel { padding: 15px 17px; border-bottom: 1px solid #e5dfd5; background: #faf7f1; }
+.timbre-panel > div:first-child { margin-bottom: 8px; }
+.timbre-panel .mode-switch button { font-size: 13px; }
+@media (max-width: 900px) { .app-shell { padding: 18px 16px 135px; } main, main.catalog-collapsed { grid-template-columns: 1fr; } .score-scroll { height: 60vh; } .mixer-card { order: -1; } .song-catalog { order: -2; position: static; max-height: 46vh; } main.catalog-collapsed .song-catalog { max-height: none; } .expand-btn { flex-direction: row; min-height: 44px; padding: 10px; } .expand-btn span { writing-mode: horizontal-tb; } header { align-items: flex-start; gap: 15px; } h1 { font-size: 21px; } .file-button { white-space: nowrap; } .transport { grid-template-columns: 48px 42px 1fr 42px; } .master-volume { grid-column: 2 / -1; } }
