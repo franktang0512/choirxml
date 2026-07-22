@@ -615,7 +615,14 @@ function App() {
           </label>
           <div className="song-list">
             {customSongs.length > 0 && <>
-              <div className="song-group-label">本機資料夾</div>
+              <div className="song-group-label custom-label-row">
+                <span>本機資料夾</span>
+                <button className="clear-custom-btn" onClick={() => {
+                  const wasCustom = String(activeSongId || '').startsWith('custom:');
+                  setCustomSongs([]);
+                  if (wasCustom) { setActiveSongId(null); loadXml(defaultScoreXml).catch(() => setError('範例樂譜載入失敗')); }
+                }}>還原內建曲庫</button>
+              </div>
               {customSongs.map(song => <button
                 key={song.id}
                 className={`song-item ${activeSongId === song.id ? 'active' : ''}`}

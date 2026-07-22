@@ -20,6 +20,9 @@ main.catalog-collapsed { grid-template-columns: 44px minmax(0, 1fr) 310px; }
 .folder-button { display: block; margin: 12px 14px 0; text-align: center; font-size: 12px; padding: 8px 10px; }
 .song-list { overflow-y: auto; padding: 8px 10px 14px; display: flex; flex-direction: column; gap: 3px; }
 .song-group-label { font-size: 10px; letter-spacing: .1em; color: #9c8f7f; font-weight: 700; padding: 10px 6px 4px; text-transform: uppercase; }
+.custom-label-row { display: flex; align-items: center; justify-content: space-between; }
+.clear-custom-btn { cursor: pointer; border: 0; background: transparent; color: #9d4d3b; font-size: 10px; font-weight: 700; letter-spacing: 0; text-transform: none; padding: 2px 4px; }
+.clear-custom-btn:hover { text-decoration: underline; }
 .song-item { text-align: left; cursor: pointer; border: 0; border-radius: 6px; padding: 8px 10px; background: transparent; color: #4d463d; font-size: 13px; }
 .song-item:hover { background: #f2ece1; }
 .song-item.active { background: #3b3934; color: #fff; font-weight: 700; }
